@@ -1,4 +1,4 @@
-package main
+package remux
 
 import (
 	"bytes"
@@ -81,8 +81,13 @@ func TestCameraRemux(t *testing.T) {
 		"-c:a", "ac3", "-ac:a:0", "2", "-f", "vob", source)
 
 	var log bytes.Buffer
-	if code := run(context.Background(), []string{"-o", filepath.Dir(destination), filepath.Dir(source)}, &log, &log); code != 0 {
-		t.Fatalf("exit %d\n%s", code, log.String())
+	result := Run(context.Background(), Options{Paths: []string{filepath.Dir(source)}, OutDir: filepath.Dir(destination)}, &log, func(e Event) {
+		if e.Err != nil {
+			t.Log(e.Err)
+		}
+	})
+	if result.Err != nil || result.Succeeded != 1 || result.Failed != 0 {
+		t.Fatalf("unexpected result %+v\n%s", result, log.String())
 	}
 	input, output := streamProperties(t, m.ffprobe, source), streamProperties(t, m.ffprobe, destination)
 	if len(input) != 3 || len(output) != 3 {

@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
+
+	"mpeg2mp4/internal/remux"
 )
 
 func main() {
@@ -57,53 +58,31 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	jobs, planningErrors := plan(ctx, flags.Args(), outDir, recursive)
-	for _, err := range planningErrors {
-		fmt.Fprintf(errOut, "Ошибка: %v\n", err)
-	}
-	if ctx.Err() != nil {
-		fmt.Fprintln(errOut, "Прервано.")
-		return 130
-	}
-	if len(jobs) == 0 {
-		fmt.Fprintln(errOut, "Нет файлов для обработки.")
-		return 1
-	}
-
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		fmt.Fprintln(errOut, "FFmpeg не найден. Установите ffmpeg и добавьте его в PATH.")
-		return 1
-	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		fmt.Fprintln(errOut, "FFprobe не найден. Установите комплект FFmpeg с ffprobe и добавьте его в PATH.")
-		return 1
-	}
-	converter := mediaTools{ffmpeg: ffmpeg, ffprobe: ffprobe}
-
-	ok, failed := 0, len(planningErrors)
-	for i, job := range jobs {
-		if ctx.Err() != nil {
-			break
-		}
-		fmt.Fprintf(out, "[%d/%d] %s → %s\n", i+1, len(jobs), job.source, job.dest)
-		if err := converter.convert(ctx, job, errOut); err != nil {
-			if ctx.Err() != nil {
-				break
+	options := remux.Options{Paths: flags.Args(), OutDir: outDir, Recursive: recursive}
+	result := remux.Run(ctx, options, errOut, func(e remux.Event) {
+		switch e.Stage {
+		case remux.PlanningError:
+			fmt.Fprintf(errOut, "Ошибка: %v\n", e.Err)
+		case remux.Started:
+			fmt.Fprintf(out, "[%d/%d] %s → %s\n", e.Index, e.Total, e.Source, e.Dest)
+		case remux.Finished:
+			if e.Err != nil {
+				fmt.Fprintf(errOut, "Ошибка (%s): %v\n", e.Source, e.Err)
 			}
-			fmt.Fprintf(errOut, "Ошибка (%s): %v\n", job.source, err)
-			failed++
-		} else {
-			ok++
 		}
+	})
+	if result.Processing {
+		fmt.Fprintf(out, "Готово: %d. Ошибок: %d.\n", result.Succeeded, result.Failed)
 	}
-	fmt.Fprintf(out, "Готово: %d. Ошибок: %d.\n", ok, failed)
-	if ctx.Err() != nil {
+	if result.Cancelled {
 		fmt.Fprintln(errOut, "Прервано.")
 		return 130
 	}
-	if failed != 0 {
+	if result.Err != nil {
+		fmt.Fprintln(errOut, result.Err)
+		return 1
+	}
+	if result.Failed != 0 {
 		return 1
 	}
 	return 0

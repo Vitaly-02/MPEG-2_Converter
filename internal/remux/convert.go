@@ -1,4 +1,4 @@
-package main
+package remux
 
 import (
 	"context"
@@ -14,8 +14,9 @@ import (
 )
 
 type mediaTools struct {
-	ffmpeg  string
-	ffprobe string
+	ffmpeg      string
+	ffprobe     string
+	hideConsole bool
 }
 
 type avStream struct {
@@ -33,6 +34,9 @@ func (m mediaTools) probe(ctx context.Context, path string) ([]avStream, error) 
 	args := append([]string{"-v", "error"}, inputOptions()...)
 	args = append(args, "-show_entries", "stream=codec_type,codec_name", "-of", "json", "-i", path)
 	cmd := exec.CommandContext(ctx, m.ffprobe, args...)
+	if m.hideConsole {
+		hideConsole(cmd)
+	}
 	data, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -102,6 +106,9 @@ func (m mediaTools) convert(ctx context.Context, j job, log io.Writer) error {
 		"-f", "mp4", "-y", tmp,
 	)
 	cmd := exec.CommandContext(ctx, m.ffmpeg, args...)
+	if m.hideConsole {
+		hideConsole(cmd)
+	}
 	cmd.Stderr = log
 	if err = cmd.Run(); err != nil {
 		return fmt.Errorf("FFmpeg не смог перенести все дорожки в MP4 без перекодирования (%w)", err)
