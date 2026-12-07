@@ -245,6 +245,15 @@ func (d *desktop) onEvent(e remux.Event) {
 	switch e.Stage {
 	case remux.PlanningError:
 		ui("::ui::line", "Ошибка поиска · "+e.Err.Error(), "warn")
+	case remux.SettingUpTools:
+		if d.stopping {
+			break
+		}
+		percent := e.Setup.Percent()
+		if percent < 0 || e.Setup.Received == 0 {
+			ui("::ui::line", e.Setup.Message(), "dim")
+		}
+		ui("::ui::setup", e.Setup.Message(), strconv.Itoa(percent))
 	case remux.Started:
 		if !d.stopping {
 			ui("::ui::transfer", strconv.Itoa(e.Index-1), strconv.Itoa(e.Total), filepath.Base(e.Source))
@@ -267,6 +276,9 @@ func (d *desktop) finish(result remux.Result) {
 	if d.closing {
 		ui("destroy", ".")
 		return
+	}
+	if !result.Processing {
+		ui("::ui::meter", "0", "1")
 	}
 	label, tone := "Обработка завершена", "ok"
 	switch {

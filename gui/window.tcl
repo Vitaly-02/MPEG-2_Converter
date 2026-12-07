@@ -258,6 +258,20 @@ proc ::ui::meter {count total} {
     .work.run.bar stop
     .work.run.bar configure -mode determinate -maximum [expr {max(1,$total)}] -value $count
 }
+proc ::ui::setup {text percent} {
+    set ::ui::current $text
+    status $text normal
+    if {$percent >= 0} {
+        meter $percent 100
+        set ::ui::activity "$percent%"
+    } else {
+        set ::ui::activity {}
+        if {[.work.run.bar cget -mode] ne {indeterminate}} {
+            .work.run.bar configure -mode indeterminate -maximum 100 -value 0
+            .work.run.bar start 25
+        }
+    }
+}
 proc ::ui::transfer {count total name} {
     meter $count $total
     set ::ui::current "[expr {$count+1}] / $total   $name"
@@ -268,7 +282,7 @@ proc ::ui::stopping {} {
     .work.run.controls.stop state disabled
     set ::ui::current {Остановка…}
     set ::ui::activity {}
-    status {Остановка текущего файла} warn
+    status {Остановка текущей операции} warn
 }
 proc ::ui::finish {summary tone} {
     set ::ui::busy 0

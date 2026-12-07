@@ -39,7 +39,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
   -r, --recursive        включить подкаталоги при обходе каталога
   -h, --help             показать справку
 
-Параметры указываются перед путями. Существующие файлы не перезаписываются.`)
+Параметры указываются перед путями. Существующие файлы не перезаписываются.
+На Linux и Windows x86-64 недостающий комплект FFmpeg загружается автоматически.`)
 	}
 	flags.Usage = func() { usage(errOut) }
 	// Put explicit help on stdout, but keep syntax diagnostics on stderr.
@@ -59,10 +60,25 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 
 	options := remux.Options{Paths: flags.Args(), OutDir: outDir, Recursive: recursive}
+	downloading := false
+	endDownloadLine := func() {
+		if downloading {
+			fmt.Fprintln(errOut)
+			downloading = false
+		}
+	}
 	result := remux.Run(ctx, options, errOut, func(e remux.Event) {
 		switch e.Stage {
 		case remux.PlanningError:
 			fmt.Fprintf(errOut, "Ошибка: %v\n", e.Err)
+		case remux.SettingUpTools:
+			if percent := e.Setup.Percent(); percent >= 0 {
+				fmt.Fprintf(errOut, "\r%s %3d%% (%.0f МБ)", e.Setup.Message(), percent, float64(e.Setup.Total)/1e6)
+				downloading = true
+			} else {
+				endDownloadLine()
+				fmt.Fprintln(errOut, e.Setup.Message())
+			}
 		case remux.Started:
 			fmt.Fprintf(out, "[%d/%d] %s → %s\n", e.Index, e.Total, e.Source, e.Dest)
 		case remux.Finished:
@@ -71,6 +87,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			}
 		}
 	})
+	endDownloadLine()
 	if result.Processing {
 		fmt.Fprintf(out, "Готово: %d. Ошибок: %d.\n", result.Succeeded, result.Failed)
 	}

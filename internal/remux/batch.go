@@ -5,7 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os/exec"
+
+	"mpeg2mp4/internal/ffmpegtools"
 )
 
 type Options struct {
@@ -19,6 +20,7 @@ type Stage uint8
 
 const (
 	PlanningError Stage = iota
+	SettingUpTools
 	Started
 	Finished
 )
@@ -30,6 +32,7 @@ type Event struct {
 	Index  int // 1-based when processing a file.
 	Total  int
 	Err    error
+	Setup  ffmpegtools.Progress
 }
 
 type Result struct {
@@ -59,17 +62,18 @@ func Run(ctx context.Context, options Options, ffmpegLog io.Writer, notify func(
 		result.Err = errors.New("Нет файлов для обработки.")
 		return result
 	}
-	ffmpeg, err := exec.LookPath("ffmpeg")
+	tools, err := ffmpegtools.Resolve(ctx, func(progress ffmpegtools.Progress) {
+		notify(Event{Stage: SettingUpTools, Setup: progress})
+	})
 	if err != nil {
-		result.Err = errors.New("FFmpeg не найден. Установите ffmpeg и добавьте его в PATH.")
+		if ctx.Err() != nil {
+			result.Cancelled = true
+		} else {
+			result.Err = err
+		}
 		return result
 	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		result.Err = errors.New("FFprobe не найден. Установите комплект FFmpeg с ffprobe и добавьте его в PATH.")
-		return result
-	}
-	converter := mediaTools{ffmpeg: ffmpeg, ffprobe: ffprobe, hideConsole: options.HideConsole}
+	converter := mediaTools{ffmpeg: tools.FFmpeg, ffprobe: tools.FFprobe, hideConsole: options.HideConsole}
 	result.Processing = true
 	for i, job := range jobs {
 		if ctx.Err() != nil {
