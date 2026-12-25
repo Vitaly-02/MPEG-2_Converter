@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -62,7 +63,7 @@ func (p Progress) Message() string {
 	}
 }
 
-func Resolve(ctx context.Context, report func(Progress)) (Pair, error) {
+func Resolve(ctx context.Context, report func(Progress), requireX264, hidden bool) (Pair, error) {
 	r := resolver{
 		lookup:   exec.LookPath,
 		cacheDir: os.UserCacheDir,
@@ -77,10 +78,32 @@ func Resolve(ctx context.Context, report func(Progress)) (Pair, error) {
 			},
 		},
 	}
+	if requireX264 {
+		r.source = func() (source, error) {
+			return platformVariant("gpl")
+		}
+		r.accept = func(path string) bool {
+			cmd := exec.CommandContext(ctx, path, "-hide_banner", "-encoders")
+			if hidden {
+				HideConsole(cmd)
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				return false
+			}
+			for _, line := range strings.Split(string(out), "\n") {
+				if fields := strings.Fields(line); len(fields) > 1 && fields[1] == "libx264" {
+					return true
+				}
+			}
+			return false
+		}
+	}
 	return r.resolve(ctx, report)
 }
 
 type resolver struct {
+	accept   func(string) bool
 	lookup   func(string) (string, error)
 	cacheDir func() (string, error)
 	source   func() (source, error)
@@ -93,7 +116,7 @@ func (r resolver) resolve(ctx context.Context, report func(Progress)) (Pair, err
 	}
 	ffmpeg, ffmpegErr := r.lookup("ffmpeg")
 	ffprobe, ffprobeErr := r.lookup("ffprobe")
-	if ffmpegErr == nil && ffprobeErr == nil {
+	if ffmpegErr == nil && ffprobeErr == nil && (r.accept == nil || r.accept(ffmpeg)) {
 		return Pair{FFmpeg: ffmpeg, FFprobe: ffprobe}, nil
 	}
 	src, err := r.source()

@@ -35,11 +35,15 @@ func exeSuffix(zipped bool) string {
 }
 
 func platformSource() (source, error) {
+	return platformVariant("lgpl")
+}
+
+func platformVariant(variant string) (source, error) {
 	switch runtime.GOOS + "/" + runtime.GOARCH {
 	case "linux/amd64":
-		return githubSource("ffmpeg-master-latest-linux64-lgpl", false), nil
+		return githubSource("ffmpeg-master-latest-linux64-"+variant, false), nil
 	case "windows/amd64":
-		return githubSource("ffmpeg-master-latest-win64-lgpl", true), nil
+		return githubSource("ffmpeg-master-latest-win64-"+variant, true), nil
 	default:
 		return source{}, fmt.Errorf("автозагрузка FFmpeg недоступна на %s/%s; установите ffmpeg и ffprobe и добавьте их в PATH",
 			runtime.GOOS, runtime.GOARCH)

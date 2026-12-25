@@ -10,6 +10,7 @@ import (
 )
 
 type Options struct {
+	Mode        Mode
 	Paths       []string
 	OutDir      string // Empty means next to each source.
 	Recursive   bool
@@ -22,6 +23,7 @@ const (
 	PlanningError Stage = iota
 	SettingUpTools
 	Started
+	Verifying
 	Finished
 )
 
@@ -49,6 +51,9 @@ func Run(ctx context.Context, options Options, ffmpegLog io.Writer, notify func(
 	if notify == nil {
 		notify = func(Event) {}
 	}
+	if err := options.Mode.Validate(); err != nil {
+		return Result{Err: err}
+	}
 	jobs, planningErrors := plan(ctx, options.Paths, options.OutDir, options.Recursive)
 	result := Result{Failed: len(planningErrors)}
 	for _, err := range planningErrors {
@@ -64,7 +69,7 @@ func Run(ctx context.Context, options Options, ffmpegLog io.Writer, notify func(
 	}
 	tools, err := ffmpegtools.Resolve(ctx, func(progress ffmpegtools.Progress) {
 		notify(Event{Stage: SettingUpTools, Setup: progress})
-	})
+	}, options.Mode != Copy, options.HideConsole)
 	if err != nil {
 		if ctx.Err() != nil {
 			result.Cancelled = true
@@ -73,7 +78,7 @@ func Run(ctx context.Context, options Options, ffmpegLog io.Writer, notify func(
 		}
 		return result
 	}
-	converter := mediaTools{ffmpeg: tools.FFmpeg, ffprobe: tools.FFprobe, hideConsole: options.HideConsole}
+	converter := mediaTools{mode: options.Mode, ffmpeg: tools.FFmpeg, ffprobe: tools.FFprobe, hideConsole: options.HideConsole}
 	result.Processing = true
 	for i, job := range jobs {
 		if ctx.Err() != nil {
@@ -81,6 +86,11 @@ func Run(ctx context.Context, options Options, ffmpegLog io.Writer, notify func(
 		}
 		event := Event{Stage: Started, Source: job.source, Dest: job.dest, Index: i + 1, Total: len(jobs)}
 		notify(event)
+		converter.verifying = func() {
+			check := event
+			check.Stage = Verifying
+			notify(check)
+		}
 		event.Err = converter.convert(ctx, job, ffmpegLog)
 		if event.Err == nil {
 			result.Succeeded++

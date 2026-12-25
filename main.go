@@ -22,7 +22,8 @@ func main() {
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("mpeg2mp4", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	var outDir string
+	var outDir, mode string
+	flags.StringVar(&mode, "mode", "copy", "режим конвертации")
 	var recursive bool
 	flags.StringVar(&outDir, "o", "", "каталог результата")
 	flags.StringVar(&outDir, "out-dir", "", "каталог результата")
@@ -31,8 +32,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	usage := func(w io.Writer) {
 		fmt.Fprintln(w, `Использование: mpeg2mp4 [параметры] ПУТЬ [ПУТЬ ...]
 
-Пути могут быть файлами или каталогами. Видео MPEG-2 и все его
-дорожки копируются в контейнер MP4 без перекодирования.
+Пути могут быть файлами или каталогами. Результат — MP4.
+
+  --mode copy            копировать дорожки MPEG-2 без перекодирования (по умолчанию)
+  --mode compatible      для монтажа и просмотра (H.264 High + AAC)
+  --mode lossless        H.264 без потерь с проверкой кадров, исходный звук
 
   -o, --out-dir КАТАЛОГ  сохранять MP4 в указанный каталог
                          (по умолчанию рядом с исходником)
@@ -59,7 +63,12 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 2
 	}
 
-	options := remux.Options{Paths: flags.Args(), OutDir: outDir, Recursive: recursive}
+	selected, err := remux.ParseMode(mode)
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return 2
+	}
+	options := remux.Options{Mode: selected, Paths: flags.Args(), OutDir: outDir, Recursive: recursive}
 	downloading := false
 	endDownloadLine := func() {
 		if downloading {
@@ -81,6 +90,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			}
 		case remux.Started:
 			fmt.Fprintf(out, "[%d/%d] %s → %s\n", e.Index, e.Total, e.Source, e.Dest)
+		case remux.Verifying:
+			fmt.Fprintln(errOut, "Проверка всех декодированных кадров…")
 		case remux.Finished:
 			if e.Err != nil {
 				fmt.Fprintf(errOut, "Ошибка (%s): %v\n", e.Source, e.Err)

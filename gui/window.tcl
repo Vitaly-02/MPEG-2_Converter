@@ -5,6 +5,9 @@ namespace eval ::ui {
     variable ink #142745
     variable muted #435777
     variable mode near
+    variable codecMode copy
+    variable transferStatus {Копирование дорожек без перекодирования}
+    variable chip {STREAM COPY}
     variable recursive 0
     variable outputDir {}
     variable busy 0
@@ -16,8 +19,8 @@ namespace eval ::ui {
 }
 
 wm title . {Camera Transfer · MPEG-2 → MP4}
-wm geometry . 920x695
-wm minsize . 800 630
+wm geometry . 940x748
+wm minsize . 820 666
 . configure -background $::ui::shell
 grid columnconfigure . 0 -weight 1
 grid rowconfigure . 1 -weight 1
@@ -76,10 +79,10 @@ proc ::ui::paintHero {w h} {
     set chip [expr {$w-278}]
     .hero create line [expr {$chip-35}] 58 [expr {$cx-57}] 58 -fill #4679ae
     .hero create rectangle $chip 45 [expr {$chip+116}] 71 -fill #193a65 -outline #78a7d2
-    .hero create text [expr {$chip+58}] 58 -text {STREAM COPY} -fill #c4f4ff -font MonoBold
+    .hero create text [expr {$chip+58}] 58 -tags badge -text $::ui::chip -fill #c4f4ff -font MonoBold
     .hero create text 24 22 -anchor w -text {CAMERA TRANSFER   /   VIDEO ARCHIVE} -fill #c4e8fb -font MonoBold
     .hero create text 22 60 -anchor w -text {MPEG-2 → MP4} -fill #ffffff -font Title
-    .hero create text 25 101 -anchor w -text {Архив с камеры без перекодирования} -fill #d8edff -font Sub
+    .hero create text 25 101 -anchor w -text {Видео с камеры для просмотра и архива} -fill #d8edff -font Sub
 }
 bind .hero <Configure> {::ui::paintHero %w %h}
 
@@ -155,9 +158,39 @@ ttk::button .work.output.folder.browse -text {Обзор…} -command {::ui::emi
 pack .work.output.folder.browse -side right -padx {6 0}
 pack .work.output.folder.entry -side left -fill x -expand 1
 grid .work.output.folder -row 3 -column 0 -sticky ew -padx 11 -pady {4 5}
-::ui::label .work.output.hint -text "При переносе папки структура сохраняется.\nГотовые MP4 не перезаписываются." \
-    -font Small -foreground $::ui::muted -justify left
-grid .work.output.hint -row 4 -column 0 -sticky nw -padx 11 -pady {3 6}
+frame .work.output.modes -background $::ui::paper
+grid .work.output.modes -row 4 -column 0 -sticky ew -padx 11 -pady {3 6}
+::ui::label .work.output.modes.caption -text {Режим обработки} -font Strong
+pack .work.output.modes.caption -side top -anchor w
+foreach {id title} {
+    copy {Копировать дорожки (MPEG-2)}
+    compatible {Для монтажа и просмотра (H.264 + AAC)}
+    lossless {Без потерь (H.264 с проверкой кадров)}
+} {
+    ttk::radiobutton .work.output.modes.$id -text $title -variable ::ui::codecMode -value $id -command {::ui::selectCodec}
+    pack .work.output.modes.$id -side top -anchor w
+}
+proc ::ui::selectCodec {} {
+    variable codecMode
+    variable chip
+    variable transferStatus
+    switch $codecMode {
+        copy {
+            set chip {STREAM COPY}
+            set transferStatus {Копирование дорожек без перекодирования}
+        }
+        compatible {
+            set chip {H.264 / AAC}
+            set transferStatus {H.264 High + AAC · сжатие с потерями}
+        }
+        lossless {
+            set chip {LOSSLESS}
+            set transferStatus {H.264 без потерь · исходный звук}
+        }
+    }
+    .hero itemconfigure badge -text $chip
+    status $transferStatus normal
+}
 
 ::ui::panel .work.run {03   /   КОНВЕРТАЦИЯ}
 grid .work.run -row 1 -column 0 -columnspan 2 -sticky nsew -pady {10 0}
@@ -214,7 +247,8 @@ proc ::ui::sync {} {
     variable numSources
     set idleState [expr {$busy ? {disabled} : {!disabled}}]
     foreach w {.work.queue.tools.files .work.queue.tools.dir .work.queue.options.recursive
-            .work.output.near .work.output.custom .work.output.folder.browse} {
+            .work.output.near .work.output.custom .work.output.folder.browse
+            .work.output.modes.copy .work.output.modes.compatible .work.output.modes.lossless} {
         $w state $idleState
     }
     .work.queue.items.list configure -state [expr {$busy ? {disabled} : {normal}}]
@@ -248,6 +282,7 @@ proc ::ui::begin {} {
     $w configure -state normal
     $w delete 1.0 end
     $w configure -state disabled
+    line $::ui::transferStatus normal
     line {Поиск источников MPEG-2…} dim
     .work.run.bar configure -mode indeterminate -maximum 100 -value 0
     .work.run.bar start 25
@@ -276,7 +311,7 @@ proc ::ui::transfer {count total name} {
     meter $count $total
     set ::ui::current "[expr {$count+1}] / $total   $name"
     set ::ui::activity {}
-    status {Копирование дорожек без перекодирования} normal
+    status $::ui::transferStatus normal
 }
 proc ::ui::stopping {} {
     .work.run.controls.stop state disabled

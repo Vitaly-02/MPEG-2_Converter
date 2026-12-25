@@ -1,4 +1,4 @@
-package remux
+package ffmpegtools
 
 import (
 	"os/exec"
@@ -7,6 +7,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func hideConsole(cmd *exec.Cmd) {
+func HideConsole(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }

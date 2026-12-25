@@ -11,17 +11,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"mpeg2mp4/internal/ffmpegtools"
 )
 
 type mediaTools struct {
+	mode        Mode
+	verifying   func()
 	ffmpeg      string
 	ffprobe     string
 	hideConsole bool
 }
 
 type avStream struct {
-	Type  string `json:"codec_type"`
-	Codec string `json:"codec_name"`
+	Type        string `json:"codec_type"`
+	Codec       string `json:"codec_name"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	PixelFormat string `json:"pix_fmt"`
+	FieldOrder  string `json:"field_order"`
+	Aspect      string `json:"sample_aspect_ratio"`
+	Profile     string `json:"profile"`
 }
 
 // MPEG program/transport streams may announce audio after the first video
@@ -32,10 +42,10 @@ func inputOptions() []string {
 
 func (m mediaTools) probe(ctx context.Context, path string) ([]avStream, error) {
 	args := append([]string{"-v", "error"}, inputOptions()...)
-	args = append(args, "-show_entries", "stream=codec_type,codec_name", "-of", "json", "-i", path)
+	args = append(args, "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,field_order,sample_aspect_ratio,profile", "-of", "json", "-i", path)
 	cmd := exec.CommandContext(ctx, m.ffprobe, args...)
 	if m.hideConsole {
-		hideConsole(cmd)
+		ffmpegtools.HideConsole(cmd)
 	}
 	data, err := cmd.Output()
 	if err != nil {
@@ -96,40 +106,41 @@ func (m mediaTools) convert(ctx context.Context, j job, log io.Writer) error {
 
 	args := []string{"-hide_banner", "-loglevel", "warning", "-stats", "-nostdin", "-xerror"}
 	args = append(args, inputOptions()...)
-	args = append(args,
-		"-fflags", "+genpts", "-copyts", "-start_at_zero",
-		"-i", j.source,
-		"-map", "0", "-map_metadata", "0", "-map_chapters", "0",
-		"-c", "copy", "-copytb", "1", "-copyinkf",
-		"-abort_on", "empty_output+empty_output_stream",
+	args = append(args, "-fflags", "+genpts", "-copyts", "-start_at_zero")
+	if m.mode != Copy {
+		args = append(args, "-noautorotate")
+	}
+	args = append(args, "-i", j.source, "-map", "0", "-map_metadata", "0", "-map_chapters", "0")
+	args = append(args, m.mode.codecArgs(input)...)
+	args = append(args, "-abort_on", "empty_output+empty_output_stream",
 		"-movie_timescale", "90000", "-movflags", "+use_metadata_tags",
-		"-f", "mp4", "-y", tmp,
-	)
+		"-f", "mp4", "-y", tmp)
 	cmd := exec.CommandContext(ctx, m.ffmpeg, args...)
 	if m.hideConsole {
-		hideConsole(cmd)
+		ffmpegtools.HideConsole(cmd)
 	}
 	cmd.Stderr = log
 	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("FFmpeg не смог перенести все дорожки в MP4 без перекодирования (%w)", err)
+		if m.mode == Copy {
+			return fmt.Errorf("FFmpeg не смог перенести все дорожки в MP4 без перекодирования (%w)", err)
+		}
+		return fmt.Errorf("FFmpeg не смог создать MP4 в режиме %s (%w). Проверьте поддержку libx264", m.mode, err)
 	}
 
 	output, err := m.probe(ctx, tmp)
 	if err != nil {
 		return fmt.Errorf("не удалось проверить результат: %w", err)
 	}
-	if len(input) != len(output) {
-		return fmt.Errorf("число видео- и аудиодорожек изменилось: %d → %d", len(input), len(output))
+	if err := m.mode.validateStreams(input, output); err != nil {
+		return err
 	}
-	for i, s := range input {
-		if s == output[i] {
-			continue
+	if m.mode == Lossless {
+		if m.verifying != nil {
+			m.verifying()
 		}
-		if s == (avStream{Type: "audio", Codec: "mp2"}) && output[i].Codec == "mp3" {
-			return errors.New("эта сборка FFmpeg помечает звук MP2 в MP4 как MP3; нужна сборка с поддержкой MP2 Audio Object Type 33 в MP4")
+		if err := m.verifyPixels(ctx, j.source, tmp, input, log); err != nil {
+			return err
 		}
-		return fmt.Errorf("тип или кодек дорожки %d изменился: %s/%s → %s/%s",
-			i+1, s.Type, s.Codec, output[i].Type, output[i].Codec)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

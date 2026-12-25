@@ -169,7 +169,13 @@ func (d *desktop) start() {
 	if d.cancel != nil || len(d.paths) == 0 {
 		return
 	}
+	selected, err := remux.ParseMode(ui("set", "::ui::codecMode"))
+	if err != nil {
+		ui("::ui::status", err.Error(), "warn")
+		return
+	}
 	options := remux.Options{
+		Mode:        selected,
 		Paths:       append([]string(nil), d.paths...),
 		Recursive:   ui("set", "::ui::recursive") == "1",
 		HideConsole: true,
@@ -259,6 +265,11 @@ func (d *desktop) onEvent(e remux.Event) {
 			ui("::ui::transfer", strconv.Itoa(e.Index-1), strconv.Itoa(e.Total), filepath.Base(e.Source))
 		}
 		ui("::ui::line", fmt.Sprintf("[%d/%d] %s → %s", e.Index, e.Total, e.Source, e.Dest), "normal")
+	case remux.Verifying:
+		if !d.stopping {
+			ui("::ui::setup", "Проверка всех декодированных кадров…", "-1")
+			ui("::ui::line", "Сверка пикселей исходника и MP4 · SHA-256", "dim")
+		}
 	case remux.Finished:
 		ui("::ui::meter", strconv.Itoa(e.Index), strconv.Itoa(e.Total))
 		if e.Err != nil {
